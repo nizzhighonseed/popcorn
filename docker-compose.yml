@@ -1,0 +1,147 @@
+name: codementor-hub
+
+services:
+  db:
+    image: postgres:16-alpine
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: codementor
+      POSTGRES_PASSWORD: codementor
+      POSTGRES_DB: codementor
+    ports:
+      - "5432:5432"
+    volumes:
+      - codementor_pgdata:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U codementor -d codementor"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+
+  redis:
+    image: redis:7-alpine
+    restart: unless-stopped
+    ports:
+      - "6379:6379"
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+
+  api:
+    build:
+      context: ./backend
+      dockerfile: Dockerfile
+    restart: unless-stopped
+    command:
+      - sh
+      - -c
+      - alembic upgrade head && uvicorn app.main:app --host 0.0.0.0 --port 8000
+    environment:
+      ENVIRONMENT: production
+      DATABASE_URL: postgresql+psycopg://codementor:codementor@db:5432/codementor
+      AUTH_SECRET: ${AUTH_SECRET:-dev-only-insecure-secret-please-change-0123456789}
+      CORS_ORIGINS: ${CORS_ORIGINS:-http://localhost:3000}
+      REDIS_URL: redis://redis:6379/0
+      AI_PROVIDER: ${AI_PROVIDER:-local}
+      AI_RUNTIME: ${AI_RUNTIME:-ollama}
+      AI_BASE_URL: ${AI_BASE_URL:-http://ollama:11434}
+      AI_MODEL: ${AI_MODEL:-qwen2.5-coder:1.5b}
+      AI_RUNTIME_TOKEN: ${AI_RUNTIME_TOKEN:-}
+      AI_REQUEST_TIMEOUT_SECONDS: ${AI_REQUEST_TIMEOUT_SECONDS:-90}
+      AI_MAX_CONCURRENT_REQUESTS: ${AI_MAX_CONCURRENT_REQUESTS:-1}
+      AI_MAX_CODE_CHARACTERS: ${AI_MAX_CODE_CHARACTERS:-12000}
+      AI_MAX_RESPONSE_TOKENS: ${AI_MAX_RESPONSE_TOKENS:-700}
+      AI_QUEUE_KEY: ${AI_QUEUE_KEY:-popcorn:ai:jobs}
+      AI_CACHE_DAYS: ${AI_CACHE_DAYS:-7}
+    ports:
+      - "8000:8000"
+    depends_on:
+      db:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+    healthcheck:
+      test:
+        [
+          "CMD",
+          "python",
+          "-c",
+          "import urllib.request; urllib.request.urlopen('http://localhost:8000/health')",
+        ]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+
+  worker:
+    build:
+      context: ./backend
+      dockerfile: Dockerfile.worker
+    restart: unless-stopped
+    environment:
+      REDIS_URL: redis://redis:6379/0
+      DOCKER_CPU: ${DOCKER_CPU:-1}
+      DOCKER_MEMORY_MB: ${DOCKER_MEMORY_MB:-256}
+      DOCKER_PIDS: ${DOCKER_PIDS:-64}
+      RUNNER_MAX_TIMEOUT_MS: ${RUNNER_MAX_TIMEOUT_MS:-10000}
+      DOCKER_IMAGE_PREFIX: ${DOCKER_IMAGE_PREFIX:-}
+    volumes:
+      # The worker launches sibling containers through the host daemon.
+      - /var/run/docker.sock:/var/run/docker.sock
+    depends_on:
+      redis:
+        condition: service_healthy
+
+  ollama:
+    image: ollama/ollama:latest
+    profiles: ["local-ai"]
+    restart: unless-stopped
+    gpus: all
+    environment:
+      OLLAMA_HOST: 0.0.0.0:11434
+      OLLAMA_NUM_PARALLEL: 1
+      OLLAMA_MAX_LOADED_MODELS: 1
+      OLLAMA_MAX_QUEUE: 8
+    volumes:
+      - popcorn_ollama_models:/root/.ollama
+    expose:
+      - "11434"
+    healthcheck:
+      test: ["CMD", "ollama", "list"]
+      interval: 15s
+      timeout: 5s
+      retries: 8
+      start_period: 20s
+
+  ai-worker:
+    image: codementor-hub-api
+    profiles: ["local-ai"]
+    restart: unless-stopped
+    command: ["python", "-m", "app.worker.ai_main"]
+    environment:
+      ENVIRONMENT: production
+      DATABASE_URL: postgresql+psycopg://codementor:codementor@db:5432/codementor
+      REDIS_URL: redis://redis:6379/0
+      AI_PROVIDER: ${AI_PROVIDER:-local}
+      AI_RUNTIME: ${AI_RUNTIME:-ollama}
+      AI_BASE_URL: ${AI_BASE_URL:-http://ollama:11434}
+      AI_MODEL: ${AI_MODEL:-qwen2.5-coder:1.5b}
+      AI_RUNTIME_TOKEN: ${AI_RUNTIME_TOKEN:-}
+      AI_REQUEST_TIMEOUT_SECONDS: ${AI_REQUEST_TIMEOUT_SECONDS:-90}
+      AI_MAX_CONCURRENT_REQUESTS: ${AI_MAX_CONCURRENT_REQUESTS:-1}
+      AI_MAX_CODE_CHARACTERS: ${AI_MAX_CODE_CHARACTERS:-12000}
+      AI_MAX_RESPONSE_TOKENS: ${AI_MAX_RESPONSE_TOKENS:-700}
+      AI_QUEUE_KEY: ${AI_QUEUE_KEY:-popcorn:ai:jobs}
+      AI_CACHE_DAYS: ${AI_CACHE_DAYS:-7}
+    depends_on:
+      db:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+      ollama:
+        condition: service_healthy
+
+volumes:
+  codementor_pgdata:
+  popcorn_ollama_models:
