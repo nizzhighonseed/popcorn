@@ -230,7 +230,8 @@ export function CodeWorkspace({
     setExplanation(null);
     setBottomTab("output");
     try {
-      const response = await fetch(kind === "run" ? "/api/run" : "/api/submit", {
+      // Create job via API
+      const response = await fetch(kind === "run" ? "/api/jobs/run" : "/api/jobs/submit", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
@@ -244,18 +245,46 @@ export function CodeWorkspace({
         window.location.href = "/login";
         return;
       }
-      const data = await response.json();
-      if (!response.ok) {
-        setError(data.error ?? "Something went wrong. Please try again.");
-        return;
-      }
-      const runResult = data as RunResponse;
-      activeSubmissionRef.current = runResult.id;
-      setResult(runResult);
-      if (runResult.analysis.aiStatus === "pending") void pollAnalysis(runResult.id);
-      if (runResult.kind === "SUBMIT" && runResult.status === "ACCEPTED") {
-        setCelebrationKey((value) => value + 1);
-      }
+      const jobData = await response.json();
+      const jobId = jobData.job_id;
+
+      // Poll for job status
+      let attempts = 0;
+      const maxAttempts = 90; // 90 * 2s = 180s max wait
+      const pollLoop = setInterval(async () => {
+        attempts++;
+        if (activeSubmissionRef.current !== jobId) return; // job was replaced
+        try {
+          const pollResponse = await fetch(`/api/jobs/${jobId}`);
+          if (!pollResponse.ok) return;
+          const pollData = await pollResponse.json();
+
+          if (pollData.status === "COMPLETED") {
+            clearInterval(pollLoop);
+            setResult({
+              ...pollData,
+              jobId,
+              kind,
+            });
+            if (pollData.verdict === "ACCEPTED") {
+              setCelebrationKey((value) => value + 1);
+            }
+          } else if (pollData.status === "FAILED" || pollData.status === "TIMED_OUT") {
+            clearInterval(pollLoop);
+            setError(pollData.error_message ?? `Job ${pollData.status.toLowerCase()}`);
+          } else if (pollData.status === "RUNNING") {
+            // Still running, continue polling
+          } else if (pollData.status === "QUEUED") {
+            // Still queued, continue polling
+          }
+        } catch {
+          // Poll error, continue trying
+        }
+        if (attempts >= maxAttempts) {
+          clearInterval(pollLoop);
+          setError("Job polling timed out. The worker may still be processing.");
+        }
+      }, 2000); // Poll every 2 seconds
     } catch {
       setError("Network error. Please check your connection and try again.");
     } finally {

@@ -7,6 +7,7 @@ import time
 from typing import Any
 
 from app.config import settings
+from app.models import JobRecord, JobStatus
 
 MAX_CAPTURE = 64 * 1024
 MAX_SOURCE_BYTES = 200 * 1024
@@ -112,6 +113,11 @@ def _script(spec: dict[str, str]) -> str:
 
 
 def execute_job(job: dict[str, Any]) -> dict[str, Any]:
+    """Execute a job stored as a dict and return result dict.
+    
+    This function takes a JobRecord dict-like object and executes the code,
+    returning a result dict with verdict, stdout, stderr, etc.
+    """
     language = str(job.get("language", ""))
     source_code = str(job.get("sourceCode", ""))
     stdin = str(job.get("stdin", ""))
@@ -139,9 +145,7 @@ def execute_job(job: dict[str, Any]) -> dict[str, Any]:
 
     unique = f"{int(time.time() * 1000)}"
     container_name = f"cm-run-{unique}"
-    timeout_ms = (
-        max(settings.runner_max_timeout_ms, time_limit_ms) + 5000
-    )
+    timeout_ms = max(settings.runner_max_timeout_ms, time_limit_ms) + 5000
 
     started = time.time()
     timed_out = False
@@ -169,6 +173,7 @@ def execute_job(job: dict[str, Any]) -> dict[str, Any]:
         exit_code = None
         stdout = ""
         stderr = ""
+        # Cleanup container
         subprocess.run(
             ["docker", "rm", "-f", container_name],
             capture_output=True,

@@ -14,7 +14,7 @@ from app.models import (
     Resource,
     Submission,
     Topic,
-    Verdict,
+    JobStatus,
 )
 from app.services.mistakes import get_weak_topics
 
@@ -41,7 +41,7 @@ def refresh_recommendations(db: Session, user_id: str) -> int:
             select(Submission.problem_id)
             .where(
                 Submission.user_id == user_id,
-                Submission.status == Verdict.ACCEPTED,
+                Submission.status == JobStatus.ACCEPTED,
                 Submission.problem_id.is_not(None),
             )
             .distinct()

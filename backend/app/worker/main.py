@@ -1,74 +1,121 @@
-from __future__ import annotations
-
 import json
 import logging
-import signal
-import sys
+import time
+import uuid
+from dataclasses import asdict, dataclass
+from typing import Any
 
 import redis
 
 from app.config import settings
-from app.worker.runner import execute_job
+from app.db import SessionLocal, engine, Base
+from app.models import JobRecord, Submission, JobStatus
+from app.services.runner import execute_job as docker_execute_job
 
-logging.basicConfig(
-    level=logging.INFO,
-    format="%(asctime)s %(levelname)s %(name)s: %(message)s",
-)
-logger = logging.getLogger("worker")
-
-_running = True
+logger = logging.getLogger(__name__)
 
 
-def _stop(signum, frame):  # noqa: ANN001
-    global _running
-    _running = False
-    logger.info("Shutdown requested")
+def create_tables():
+    """Create all tables including the jobs table."""
+    Base.metadata.create_all(bind=engine)
 
 
-def main() -> int:
-    signal.signal(signal.SIGINT, _stop)
-    signal.signal(signal.SIGTERM, _stop)
-
-    client = redis.Redis.from_url(
-        settings.redis_url, socket_connect_timeout=5, socket_timeout=None
+def get_redis():
+    """Get Redis client connection."""
+    import redis as redis_lib
+    return redis_lib.from_url(
+        settings.redis_url, socket_connect_timeout=2, socket_timeout=5
     )
-    logger.info("Worker listening on %s (queue=%s)", settings.redis_url, settings.job_queue_key)
 
-    while _running:
+
+def process_jobs():
+    """Background loop: poll Redis queue, execute jobs, store results."""
+    r = get_redis()
+    queue_key = settings.job_queue_key
+
+    logger.info("[worker] Starting job processor loop...")
+
+    while True:
         try:
-            item = client.blpop(settings.job_queue_key, timeout=5)
-        except redis.RedisError as error:
-            logger.warning("Redis error: %s", error)
-            continue
+            # Blocking pop from queue with 5s timeout
+            raw = r.blpop(queue_key, timeout=5)
+            if raw is None:
+                continue
 
-        if not item:
-            continue
+            _, job_data = raw
+            job_dict = json.loads(job_data)
+            job_id = job_dict.get("jobId") or job_dict.get("id")
 
-        _, raw = item
-        try:
-            job = json.loads(raw)
-        except json.JSONDecodeError:
-            logger.warning("Skipping invalid job payload")
-            continue
+            logger.info(f"[worker] Processing job {job_id}")
 
-        job_id = str(job.get("jobId", ""))
-        if not job_id:
-            logger.warning("Skipping job without id")
-            continue
+            # Update job status to RUNNING in DB
+            db = SessionLocal()
+            try:
+                job = db.get(JobRecord, job_id)
+                if not job:
+                    logger.warning(f"[worker] Job {job_id} not found in DB")
+                    continue
 
-        logger.info("Executing job %s (%s)", job_id, job.get("language"))
-        result = execute_job(job)
-        try:
-            client.set(
-                f"{settings.job_result_prefix}{job_id}",
-                json.dumps(result),
-                ex=settings.job_result_ttl_seconds,
-            )
-        except redis.RedisError as error:
-            logger.warning("Failed to store result for %s: %s", job_id, error)
+                job.status = JobStatus.RUNNING
+                db.commit()
 
-    return 0
+                # Execute the job using Docker worker
+                result = docker_execute_job(job_dict)
+
+                # Update job with results
+                job = db.get(JobRecord, job_id)
+                if not job:
+                    logger.warning(f"[worker] Job {job_id} not found after execution")
+                    continue
+
+                job.status = JobStatus.COMPLETED
+                job.verdict = result.get("verdict", "INTERNAL_ERROR")
+                job.stdout = result.get("stdout", "")
+                job.stderr = result.get("stderr", "")
+                job.compile_output = result.get("compileOutput", "")
+                job.execution_time_ms = result.get("executionTimeMs", 0)
+                job.memory_kb = result.get("memoryKb", 0)
+                job.error_message = result.get("errorMessage")
+                job.completed_at = time.time()
+
+                # Also update submission status if linked
+                submission = db.get(Submission, job_id)
+                if submission:
+                    submission.status = JobStatus(submission.status.value) if hasattr(JobStatus, submission.status.value) else JobStatus.COMPLETED
+                    submission.execution_time_ms = job.execution_time_ms
+                    submission.memory_kb = job.memory_kb
+                    submission.stdout = job.stdout
+                    submission.stderr = job.stderr
+                    submission.error_message = job.error_message
+
+                db.commit()
+
+                logger.info(
+                    f"[worker] Job {job_id} completed: verdict={job.verdict}"
+                )
+            except Exception as e:
+                logger.error(f"[worker] Job {job_id} failed: {e}")
+                job = db.get(JobRecord, job_id)
+                if job:
+                    job.status = JobStatus.FAILED
+                    job.error_message = str(e)
+                    job.completed_at = time.time()
+                    db.commit()
+                # Also update submission if exists
+                submission = db.get(Submission, job_id)
+                if submission:
+                    submission.status = JobStatus.FAILED
+                    submission.error_message = str(e)
+                    db.commit()
+            finally:
+                db.close()
+
+        except Exception as e:
+            logger.error(f"[worker] Unexpected error: {e}")
+            time.sleep(1)  # Prevent tight loop on catastrophic failure
 
 
 if __name__ == "__main__":
-    sys.exit(main())
+    print("[worker] Starting execution worker...")
+    create_tables()
+    process_jobs()

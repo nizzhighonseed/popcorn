@@ -366,21 +366,51 @@ export function RoomSession({ room }: { room: StudyRoomConfig }) {
     setRunning(true);
     setRunResult(null);
     setNotice(null);
-    send({ type: "run_shared" });
-    try {
-      const response = await fetch("/api/run", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ language, sourceCode: sharedCode, customInput: "" }),
-      });
-      const data = await response.json();
-      if (!response.ok) throw new Error(data.error ?? "Run failed");
-      setRunResult(data as TestResponse);
-    } catch (error) {
-      setNotice(error instanceof Error ? error.message : "Couldn’t run the shared snippet.");
-    } finally {
+
+    // Create job via API
+    const response = await fetch("/api/jobs/", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ language, sourceCode: sharedCode, customInput: "" }),
+    });
+    const jobData = await response.json();
+    const jobId = jobData.job_id;
+
+    // Poll for job status
+    const pollInterval = setInterval(async () => {
+      const pollResponse = await fetch(`/api/jobs/${jobId}`);
+      const pollData = await pollResponse.json();
+
+      if (pollData.status === "COMPLETED") {
+        clearInterval(pollInterval);
+        setRunning(false);
+        setRunResult({
+          status: pollData.verdict,
+          stdout: pollData.stdout,
+          stderr: pollData.stderr,
+          compileOutput: pollData.compile_output,
+          errorMessage: pollData.error_message,
+          executionTimeMs: pollData.execution_time_ms,
+        });
+      } else if (pollData.status === "FAILED" || pollData.status === "TIMED_OUT") {
+        clearInterval(pollInterval);
+        setRunning(false);
+        setNotice(`Job ${pollData.status.toLowerCase()}: ${pollData.error_message ?? "Unknown error"}`);
+      } else if (pollData.status === "RUNNING") {
+        // Still running, keep waiting
+      }
+    }, 1500); // Poll every 1.5 seconds
+
+    // Also set a timeout to stop polling after a reasonable time
+    const timeoutId = setTimeout(() => {
+      clearInterval(pollInterval);
+      clearTimeout(timeoutId);
       setRunning(false);
-    }
+      setNotice("Job polling timed out. The worker may still be processing.");
+    }, 120000); // 2 minutes max polling
+
+    // Initial check (optional, could start immediately after POST)
+    // The first poll will happen after the setInterval fires
   }
 
   async function copyRoomLink() {

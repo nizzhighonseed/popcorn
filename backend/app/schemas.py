@@ -17,7 +17,7 @@ from app.models import (
     Role,
     SubmissionKind,
     TopicCategory,
-    Verdict,
+    JobStatus,
 )
 
 
@@ -359,7 +359,7 @@ class ProblemMini(APIModel):
 class ExecuteResponse(APIModel):
     id: str
     kind: SubmissionKind
-    status: Verdict
+    status: JobStatus
     passed_tests: int
     total_tests: int
     score: int
@@ -419,7 +419,7 @@ class SubmissionPublic(APIModel):
     language: Language
     source_code: str
     custom_input: str | None = None
-    status: Verdict
+    status: JobStatus
     passed_tests: int
     total_tests: int
     score: int
@@ -440,7 +440,7 @@ class SubmissionListItem(APIModel):
     id: str
     kind: SubmissionKind
     language: Language
-    status: Verdict
+    status: JobStatus
     passed_tests: int
     total_tests: int
     score: int
@@ -510,7 +510,7 @@ class ActivityPoint(APIModel):
 
 class RecentSubmission(APIModel):
     id: str
-    status: Verdict
+    status: JobStatus
     language: Language
     created_at: datetime
     problem_title: str | None = None

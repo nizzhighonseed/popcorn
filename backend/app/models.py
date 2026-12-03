@@ -27,6 +27,16 @@ def new_id() -> str:
     return uuid.uuid4().hex
 
 
+def enum_column(enum_type: type[enum.Enum], length: int = 32) -> SAEnum:
+    return SAEnum(
+        enum_type,
+        native_enum=False,
+        length=length,
+        validate_strings=True,
+        values_callable=lambda members: [member.value for member in members],
+    )
+
+
 class Role(str, enum.Enum):
     STUDENT = "STUDENT"
     ADMIN = "ADMIN"
@@ -43,16 +53,61 @@ class SubmissionKind(str, enum.Enum):
     SUBMIT = "SUBMIT"
 
 
-class Verdict(str, enum.Enum):
+class JobStatus(str, enum.Enum):
     QUEUED = "QUEUED"
+    COMPILING = "COMPILING"
     RUNNING = "RUNNING"
+    COMPLETED = "COMPLETED"
+    FAILED = "FAILED"
+    TIMED_OUT = "TIMED_OUT"
+    CANCELLED = "CANCELLED"
     ACCEPTED = "ACCEPTED"
     WRONG_ANSWER = "WRONG_ANSWER"
     TIME_LIMIT_EXCEEDED = "TIME_LIMIT_EXCEEDED"
     RUNTIME_ERROR = "RUNTIME_ERROR"
     COMPILATION_ERROR = "COMPILATION_ERROR"
-    PARTIAL_SUCCESS = "PARTIAL_SUCCESS"
     INTERNAL_ERROR = "INTERNAL_ERROR"
+    PARTIAL_SUCCESS = "PARTIAL_SUCCESS"
+
+
+class Job(str, enum.Enum):
+    RUN = "RUN"
+    ANALYZE = "ANALYZE"
+
+
+class JobRecord(Base):
+    __tablename__ = "jobs"
+
+    id: Mapped[str] = mapped_column(String(36), primary_key=True, default=new_id)
+    status: Mapped[JobStatus] = mapped_column(
+        enum_column(JobStatus), nullable=False, default=JobStatus.QUEUED
+    )
+    language: Mapped[str] = mapped_column(String(20), nullable=False)
+    source_code: Mapped[str] = mapped_column(Text, nullable=False)
+    stdin: Mapped[str] = mapped_column(Text, nullable=False, default="")
+    problem_id: Mapped[str | None] = mapped_column(
+        ForeignKey("problems.id", ondelete="CASCADE"), nullable=True
+    )
+    custom_input: Mapped[str | None] = mapped_column(Text)
+    result_key: Mapped[str] = mapped_column(String(128), unique=True, nullable=False)
+    verdict: Mapped[str | None] = mapped_column(String(40))
+    passed_tests: Mapped[int] = mapped_column(Integer, default=0, nullable=False)
+    total_tests: Mapped[int] = mapped_column(Integer, default=0, nullable=False)
+    score: Mapped[int] = mapped_column(Integer, default=0, nullable=False)
+    stdout: Mapped[str] = mapped_column(Text, default="", nullable=False)
+    stderr: Mapped[str] = mapped_column(Text, default="", nullable=False)
+    compile_output: Mapped[str] = mapped_column(Text, default="", nullable=False)
+    execution_time_ms: Mapped[int] = mapped_column(Integer, default=0, nullable=False)
+    memory_kb: Mapped[int] = mapped_column(Integer, default=0, nullable=False)
+    error_message: Mapped[str | None] = mapped_column(Text)
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), server_default=func.now(), nullable=False
+    )
+    completed_at: Mapped[datetime | None] = mapped_column(
+        DateTime(timezone=True), nullable=True
+    )
+
+    __table_args__ = (Index("ix_jobs_status", "status"), Index("ix_jobs_result_key", "result_key"))  # type: ignore
 
 
 class Language(str, enum.Enum):
@@ -288,8 +343,8 @@ class Submission(Base):
     language: Mapped[Language] = mapped_column(enum_column(Language), nullable=False)
     source_code: Mapped[str] = mapped_column(Text, nullable=False)
     custom_input: Mapped[str | None] = mapped_column(Text)
-    status: Mapped[Verdict] = mapped_column(
-        enum_column(Verdict), nullable=False, default=Verdict.QUEUED
+    status: Mapped[JobStatus] = mapped_column(
+        enum_column(JobStatus), nullable=False, default=JobStatus.QUEUED
     )
     passed_tests: Mapped[int] = mapped_column(Integer, default=0, nullable=False)
     total_tests: Mapped[int] = mapped_column(Integer, default=0, nullable=False)
@@ -318,6 +373,9 @@ class Submission(Base):
         cascade="all, delete-orphan",
         passive_deletes=True,
         uselist=False,
+    )
+    job: Mapped[JobRecord | None] = relationship(
+        back_populates="submission", cascade="all, delete-orphan", uselist=False
     )
 
     __table_args__ = (
@@ -547,5 +605,7 @@ __all__ = [
     "Topic",
     "TopicCategory",
     "User",
-    "Verdict",
+    "JobStatus",
+    "Job",
+    "JobRecord",
 ]

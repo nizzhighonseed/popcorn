@@ -20,6 +20,7 @@ from app.routers import (
     stats,
     submissions,
 )
+from app.api.jobs import router as jobs_router
 
 logging.basicConfig(
     level=logging.INFO,
@@ -87,3 +88,5 @@ for router in (
     admin.router,
 ):
     app.include_router(router, prefix=settings.api_prefix)
+
+app.include_router(jobs_router)  # Router already has /api/jobs prefix

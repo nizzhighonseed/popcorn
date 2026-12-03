@@ -16,7 +16,7 @@ from app.models import (
     SubmissionKind,
     Topic,
     User,
-    Verdict,
+    JobStatus,
 )
 
 
@@ -64,7 +64,7 @@ def get_student_stats(db: Session, user_id: str) -> dict:
 
     total_submissions = len(submissions)
     accepted_submissions = sum(
-        1 for submission in submissions if submission.status == Verdict.ACCEPTED
+        1 for submission in submissions if submission.status == JobStatus.ACCEPTED
     )
 
     solved_ids: set[str] = set()
@@ -91,7 +91,7 @@ def get_student_stats(db: Session, user_id: str) -> dict:
         )
         entry["attempts"] += 1
 
-        if submission.status == Verdict.ACCEPTED:
+        if submission.status == JobStatus.ACCEPTED:
             if submission.problem_id not in solved_ids:
                 difficulty = (
                     problem.difficulty.value
@@ -115,7 +115,7 @@ def get_student_stats(db: Session, user_id: str) -> dict:
         point = activity_map.get(key)
         if point:
             point["submissions"] += 1
-            if submission.status == Verdict.ACCEPTED:
+            if submission.status == JobStatus.ACCEPTED:
                 point["accepted"] += 1
 
     topic_performance = [
@@ -207,7 +207,7 @@ def get_admin_stats(db: Session) -> dict:
         .select_from(Submission)
         .where(
             Submission.kind == SubmissionKind.SUBMIT,
-            Submission.status == Verdict.ACCEPTED,
+            Submission.status == JobStatus.ACCEPTED,
         )
     ) or 0
 
@@ -239,7 +239,7 @@ def get_admin_stats(db: Session) -> dict:
         point = activity_map.get(_day_key(submission.created_at))
         if point:
             point["submissions"] += 1
-            if submission.status == Verdict.ACCEPTED:
+            if submission.status == JobStatus.ACCEPTED:
                 point["accepted"] += 1
 
     all_submissions = list(
@@ -258,7 +258,7 @@ def get_admin_stats(db: Session) -> dict:
         )
         entry = difficulty_map.setdefault(difficulty_key, {"submissions": 0, "accepted": 0})
         entry["submissions"] += 1
-        if status == Verdict.ACCEPTED:
+        if status == JobStatus.ACCEPTED:
             entry["accepted"] += 1
 
     weak_grouped = list(
@@ -293,7 +293,7 @@ def get_admin_stats(db: Session) -> dict:
         for problem_id, count in db.execute(
             select(Submission.problem_id, func.count())
             .where(
-                Submission.status == Verdict.ACCEPTED,
+                Submission.status == JobStatus.ACCEPTED,
                 Submission.kind == SubmissionKind.SUBMIT,
                 Submission.problem_id.is_not(None),
             )
