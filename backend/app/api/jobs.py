@@ -1,13 +1,11 @@
-import json
 import uuid
-from datetime import datetime, timezone
 from fastapi import APIRouter, Depends, HTTPException
+from sqlalchemy import select
 from sqlalchemy.orm import Session
 
-from app.db import get_db, SessionLocal
-from app.models import JobRecord, Submission, Language, JobStatus, User
+from app.db import get_db
+from app.models import JobRecord, Submission, SubmissionKind, Language, JobStatus, User
 from app.config import settings
-from app.worker.runner import execute_job as docker_execute_job
 from app.deps import get_current_user
 from app.rate_limit import enforce_rate_limit
 from app.schemas import RunInput, SubmitInput
@@ -87,11 +85,14 @@ def create_run_job(
     )
     
     db.add(job)
+    try:
+        _enqueue_job(job_id, language=lang_enum.value, source_code=source_code, stdin=stdin, problem_id=None, custom_input=custom_input)
+    except Exception as error:
+        db.rollback()
+        raise HTTPException(status_code=503, detail="The execution queue is unavailable. Please try again.") from error
     db.commit()
     
     # Enqueue job to Redis worker (no background thread from API)
-    _enqueue_job(job_id, language=lang_enum.value, source_code=source_code, stdin=stdin, problem_id=None, custom_input=custom_input or "")
-    
     return {"job_id": job_id}
 
 
@@ -153,12 +154,24 @@ def create_submit_job(
         result_key=result_key,
         user_id=user.id,  # Associate job with user
     )
-    
+    submission = Submission(
+        user_id=user.id,
+        problem_id=problem.id,
+        job_id=job_id,
+        kind=SubmissionKind.SUBMIT,
+        language=lang_enum,
+        source_code=source_code,
+        custom_input=None,
+        status=JobStatus.QUEUED,
+    )
     db.add(job)
+    db.add(submission)
+    try:
+        _enqueue_job(job_id, language=lang_enum.value, source_code=source_code, stdin=stdin, problem_id=problem.id, custom_input=custom_input)
+    except Exception as error:
+        db.rollback()
+        raise HTTPException(status_code=503, detail="The execution queue is unavailable. Please try again.") from error
     db.commit()
-    
-    # Enqueue job to Redis worker
-    _enqueue_job(job_id, language=lang_enum.value, source_code=source_code, stdin=stdin, problem_id=problem.id, custom_input=custom_input or "")
     
     return {"job_id": job_id}
 

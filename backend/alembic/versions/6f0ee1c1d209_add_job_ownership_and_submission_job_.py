@@ -20,8 +20,20 @@ depends_on: Union[str, Sequence[str], None] = None
 
 
 def upgrade() -> None:
-    pass
+    op.add_column("jobs", sa.Column("user_id", sa.String(length=36), nullable=True))
+    op.add_column("jobs", sa.Column("running_at", sa.DateTime(timezone=True), nullable=True))
+    op.add_column("submissions", sa.Column("job_id", sa.String(length=36), nullable=True))
+    op.execute("DELETE FROM jobs WHERE user_id IS NULL")
+    op.alter_column("jobs", "user_id", nullable=False)
+    op.create_foreign_key("fk_jobs_user_id_users", "jobs", "users", ["user_id"], ["id"], ondelete="CASCADE")
+    op.create_foreign_key("fk_submissions_job_id_jobs", "submissions", "jobs", ["job_id"], ["id"], ondelete="CASCADE")
+    op.create_index("ix_jobs_user_id_status", "jobs", ["user_id", "status"])
 
 
 def downgrade() -> None:
-    pass
+    op.drop_index("ix_jobs_user_id_status", table_name="jobs")
+    op.drop_constraint("fk_submissions_job_id_jobs", "submissions", type_="foreignkey")
+    op.drop_constraint("fk_jobs_user_id_users", "jobs", type_="foreignkey")
+    op.drop_column("submissions", "job_id")
+    op.drop_column("jobs", "running_at")
+    op.drop_column("jobs", "user_id")
