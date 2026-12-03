@@ -7,10 +7,10 @@ from sqlalchemy.orm import Session
 from app.db import get_db, SessionLocal
 from app.models import JobRecord, Submission, Language, JobStatus, User
 from app.config import settings
-from app.services.runner import get_execution_provider, RunRequest, RunResult
 from app.worker.runner import execute_job as docker_execute_job
 from app.deps import get_current_user
 from app.rate_limit import enforce_rate_limit
+from app.schemas import RunInput, SubmitInput
 
 router = APIRouter(prefix="/api/jobs", tags=["jobs"])
 
@@ -43,26 +43,32 @@ def _validate_stdin(custom_input: str, max_length: int = 20_000) -> str:
 
 @router.post("/run", status_code=201)
 def create_run_job(
-    language: str,
-    source_code: str,
-    stdin: str = "",
-    problem_id: str | None = None,
-    custom_input: str | None = None,
+    payload: RunInput,
     db: Session = Depends(get_db),
     user: User = Depends(get_current_user),
 ):
     """Create a run execution job and return a job_id immediately for polling.
     
     Requires authentication. User can only create jobs they own.
+    Accepts camelCase JSON via Pydantic aliases (frontend convention).
     """
-    # Validate language
-    lang_enum = _validate_language(language)
+    # Enforce rate limit for run endpoint
+    enforce_rate_limit(
+        scope="job:run",
+        identity=user.id,
+        limit=settings.rate_limit_run,
+        message="Too many run requests. Try again later.",
+    )
     
-    # Validate source code
-    source_code = _validate_source_code(source_code, 200_000)
+    # Validate language via payload (RunInput already validates)
+    lang_enum = payload.language
     
-    # Validate stdin
-    stdin = _validate_stdin(custom_input or "", 20_000)
+    # Validate source code via payload (RunInput already validates min_length=1)
+    source_code = payload.source_code
+    
+    # Validate stdin via payload
+    custom_input = payload.custom_input or ""
+    stdin = _validate_stdin(custom_input, 20_000)
     
     # Create job owned by the user
     job_id = uuid.uuid4().hex
@@ -84,18 +90,14 @@ def create_run_job(
     db.commit()
     
     # Enqueue job to Redis worker (no background thread from API)
-    _enqueue_job(job_id, language, source_code, stdin, None, custom_input or "")
+    _enqueue_job(job_id, language=lang_enum.value, source_code=source_code, stdin=stdin, problem_id=None, custom_input=custom_input or "")
     
     return {"job_id": job_id}
 
 
 @router.post("/submit", status_code=201)
 def create_submit_job(
-    language: str,
-    source_code: str,
-    stdin: str = "",
-    problem_id: str | None = None,
-    custom_input: str | None = None,
+    payload: SubmitInput,
     db: Session = Depends(get_db),
     user: User = Depends(get_current_user),
 ):
@@ -104,28 +106,37 @@ def create_submit_job(
     Requires authentication. User can only create jobs they own.
     Validates problem exists and is published.
     """
-    # Validate language
-    lang_enum = _validate_language(language)
+    # Enforce rate limit for submit endpoint
+    enforce_rate_limit(
+        scope="job:submit",
+        identity=user.id,
+        limit=settings.rate_limit_submit,
+        message="Too many submit requests. Try again later.",
+    )
     
-    # Validate source code
-    source_code = _validate_source_code(source_code, 200_000)
+    # Validate language via payload
+    lang_enum = payload.language
     
-    # Validate stdin
-    stdin = _validate_stdin(custom_input or "", 20_000)
+    # Validate source code via payload
+    source_code = payload.source_code
     
     # Validate problem_id for submit
-    if not problem_id:
-        raise HTTPException(status_code=400, detail="Problem ID required for submission")
+    if not payload.problem_slug:
+        raise HTTPException(status_code=400, detail="Problem slug required for submission")
     
     # Check problem exists and is published
     from app.models import Problem
     problem = db.scalar(
-        select(Problem).where(Problem.slug == problem_id)
+        select(Problem).where(Problem.slug == payload.problem_slug)
     )
     if not problem:
         raise HTTPException(status_code=404, detail="Problem not found")
     if not problem.is_published:
         raise HTTPException(status_code=403, detail="This problem is not available")
+    
+    # Validate stdin
+    custom_input = payload.custom_input or ""
+    stdin = _validate_stdin(custom_input, 20_000)
     
     # Create job owned by the user
     job_id = uuid.uuid4().hex
@@ -137,7 +148,7 @@ def create_submit_job(
         language=lang_enum.value,
         source_code=source_code,
         stdin=stdin,
-        problem_id=problem_id,
+        problem_id=problem.id,
         custom_input=custom_input or "",
         result_key=result_key,
         user_id=user.id,  # Associate job with user
@@ -147,7 +158,7 @@ def create_submit_job(
     db.commit()
     
     # Enqueue job to Redis worker
-    _enqueue_job(job_id, language, source_code, stdin, problem_id, custom_input or "")
+    _enqueue_job(job_id, language=lang_enum.value, source_code=source_code, stdin=stdin, problem_id=problem.id, custom_input=custom_input or "")
     
     return {"job_id": job_id}
 
@@ -196,7 +207,6 @@ def _enqueue_job(
     The API never executes code directly.
     """
     import json
-    import threading
     
     job_data = json.dumps({
         "jobId": job_id,
@@ -208,7 +218,8 @@ def _enqueue_job(
     })
     
     # Use the shared Redis queue key from settings
-    r = __import__("redis").from_url(
+    import redis as redis_lib
+    r = redis_lib.from_url(
         settings.redis_url, socket_connect_timeout=2, socket_timeout=5
     )
     r.rpush(settings.job_queue_key, job_data)

@@ -1,0 +1,26 @@
+# Python bytecode
+__pycache__/
+*.pyc
+*.pyo
+*.pyd
+
+# Virtual environments
+venv/
+env/
+ENV/
+
+# Local PostgreSQL data
+.tmp_pgdata/
+.tmp/
+
+# Next.js dev logs
+.next-dev.log
+
+# Docker and worker artifacts
+*.log
+
+# Debug scripts (ad hoc, not part of source)
+backend/debug_*.py
+
+# Execution system temp files
+/backend/worker/.tmp/

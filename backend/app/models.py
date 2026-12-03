@@ -2,7 +2,7 @@ from __future__ import annotations
 
 import enum
 import uuid
-from datetime import datetime
+from datetime import datetime, timezone
 
 from sqlalchemy import (
     Boolean,
@@ -100,6 +100,13 @@ class JobRecord(Base):
     execution_time_ms: Mapped[int] = mapped_column(Integer, default=0, nullable=False)
     memory_kb: Mapped[int] = mapped_column(Integer, default=0, nullable=False)
     error_message: Mapped[str | None] = mapped_column(Text)
+    # Ownership and lifecycle timestamps
+    user_id: Mapped[str] = mapped_column(
+        ForeignKey("users.id", ondelete="CASCADE"), nullable=False
+    )
+    running_at: Mapped[datetime | None] = mapped_column(
+        DateTime(timezone=True), nullable=True
+    )
     created_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), server_default=func.now(), nullable=False
     )
@@ -108,6 +115,11 @@ class JobRecord(Base):
     )
 
     __table_args__ = (Index("ix_jobs_status", "status"), Index("ix_jobs_result_key", "result_key"))  # type: ignore
+
+    # Relationship back to submission
+    submission: Mapped["Submission | None"] = relationship(
+        back_populates="job", cascade="all, delete-orphan", uselist=False
+    )
 
 
 class Language(str, enum.Enum):
@@ -359,6 +371,9 @@ class Submission(Base):
     created_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), server_default=func.now(), nullable=False
     )
+    job_id: Mapped[str | None] = mapped_column(
+        ForeignKey("jobs.id", ondelete="CASCADE"), nullable=True
+    )
 
     user: Mapped[User] = relationship(back_populates="submissions")
     problem: Mapped[Problem | None] = relationship(back_populates="submissions")
@@ -375,7 +390,7 @@ class Submission(Base):
         uselist=False,
     )
     job: Mapped[JobRecord | None] = relationship(
-        back_populates="submission", cascade="all, delete-orphan", uselist=False
+        back_populates="submission", cascade="all", uselist=False
     )
 
     __table_args__ = (
@@ -485,7 +500,6 @@ class Resource(Base):
     created_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), server_default=func.now(), nullable=False
     )
-
     topic: Mapped[Topic | None] = relationship(back_populates="resources")
     recommendations: Mapped[list[Recommendation]] = relationship(
         back_populates="resource", passive_deletes=True

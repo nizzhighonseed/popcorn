@@ -1,5 +1,6 @@
 from functools import lru_cache
 import ipaddress
+import os
 from typing import Literal
 from urllib.parse import urlparse
 
@@ -78,6 +79,28 @@ class Settings(BaseSettings):
         if parsed.username or parsed.password:
             raise ValueError("Credentials must not be embedded in AI_BASE_URL")
         return value.rstrip("/")
+
+    # Production hardening: fail if auth_secret is missing or too short in production
+    @field_validator("auth_secret")
+    @classmethod
+    def validate_auth_secret(cls, value: str) -> str:
+        env = os.getenv("ENVIRONMENT", "development")
+        if env == "production":
+            if not value or len(value) < 32:
+                raise ValueError(
+                    "AUTH_SECRET must be set and at least 32 characters long in production"
+                )
+        return value
+
+    # Production hardening: cookie_secure must be True in production
+    @field_validator("cookie_secure", mode="after")
+    @classmethod
+    def require_secure_cookie(cls, value: str, info) -> bool:
+        # info.context may not be populated in all contexts; check env var too
+        env = os.getenv("ENVIRONMENT", "development")
+        if env == "production" and not value:
+            raise ValueError("COOKIE_SECURE must be True in production")
+        return value
 
     # In-memory rate limits; Redis is used by multi-instance deployments.
     rate_limit_window_ms: int = 60_000
