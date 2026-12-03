@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import base64
 import os
+import shutil
 import subprocess
 import uuid
 import time
@@ -171,7 +172,7 @@ def execute_job(job: dict[str, Any]) -> dict[str, Any]:
                 f"CM_SOURCE_B64={encoded}",
                 image,
                 "sh",
-                "-lc",
+                "-c",
                 _script(spec),
             ],
             input=stdin.encode("utf-8"),

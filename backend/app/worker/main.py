@@ -1,17 +1,15 @@
 import json
 import logging
 import time
-import uuid
-from dataclasses import asdict, dataclass
-from typing import Any
 from datetime import datetime, timezone
 
 import redis
 
 from app.config import settings
 from app.db import SessionLocal, engine, Base
-from app.models import JobRecord, Submission, JobStatus
-from app.services.runner import execute_job as docker_execute_job
+from app.models import JobRecord, Submission, TestCase, TestResult, JobStatus
+from app.worker.runner import execute_job as docker_execute_job
+from app.normalize import outputs_match
 
 logger = logging.getLogger(__name__)
 
@@ -62,8 +60,35 @@ def process_jobs():
                 job.running_at = datetime.now(timezone.utc)
                 db.commit()
 
-                # Execute the job using Docker worker (this is the only path)
-                result = docker_execute_job(job_dict)
+                submission = db.query(Submission).filter(Submission.job_id == job_id).one_or_none()
+                if submission:
+                    tests = db.query(TestCase).filter(TestCase.problem_id == submission.problem_id).order_by(TestCase.order).all()
+                    results = []
+                    for test in tests:
+                        test_job = {**job_dict, "stdin": test.input}
+                        run = docker_execute_job(test_job)
+                        passed = run["verdict"] == "ACCEPTED" and outputs_match(run["stdout"], test.expected_output)
+                        results.append((test, run, passed))
+                    passed_count = sum(1 for _, _, passed in results if passed)
+                    total = len(results)
+                    if total and passed_count == total:
+                        verdict = "ACCEPTED"
+                    elif passed_count:
+                        verdict = "PARTIAL_SUCCESS"
+                    elif total == 0:
+                        verdict = "INTERNAL_ERROR"
+                    else:
+                        exec_verdict = next(
+                            (run["verdict"] for _, run, _ in results if run["verdict"] != "ACCEPTED"),
+                            None,
+                        )
+                        verdict = exec_verdict or "WRONG_ANSWER"
+                    result = results[-1][1] if results else {"stdout":"", "stderr":"", "compileOutput":"", "executionTimeMs":0, "memoryKb":0, "errorMessage":"No tests configured"}
+                    result.update({"verdict": verdict, "passedTests": passed_count, "totalTests": total, "score": round(100 * passed_count / total) if total else 0})
+                    for test, run, passed in results:
+                        db.add(TestResult(submission_id=submission.id, test_case_id=test.id, order=test.order, is_sample=test.is_sample, passed=passed, input=test.input if test.is_sample else None, expected_output=test.expected_output if test.is_sample else None, actual_output=run["stdout"] if test.is_sample else None, stderr=run["stderr"], execution_time_ms=run["executionTimeMs"], memory_kb=run["memoryKb"]))
+                else:
+                    result = docker_execute_job(job_dict)
 
                 # Update job with results
                 job = db.get(JobRecord, job_id)
@@ -71,7 +96,11 @@ def process_jobs():
                     logger.warning(f"[worker] Job {job_id} not found after execution")
                     continue
 
-                job.status = JobStatus.COMPLETED
+                job.status = (
+                    JobStatus.TIMED_OUT
+                    if result.get("verdict") == "TIME_LIMIT_EXCEEDED"
+                    else JobStatus.COMPLETED
+                )
                 job.verdict = result.get("verdict", "INTERNAL_ERROR")
                 job.stdout = result.get("stdout", "")
                 job.stderr = result.get("stderr", "")
@@ -79,13 +108,19 @@ def process_jobs():
                 job.execution_time_ms = result.get("executionTimeMs", 0)
                 job.memory_kb = result.get("memoryKb", 0)
                 job.error_message = result.get("errorMessage")
+                job.passed_tests = result.get("passedTests", 0)
+                job.total_tests = result.get("totalTests", 1)
+                job.score = result.get("score", 100 if result.get("verdict") == "ACCEPTED" else 0)
                 # Use timezone-aware UTC datetime
                 job.completed_at = datetime.now(timezone.utc)
 
                 # Also update submission status if linked
-                submission = db.get(Submission, job_id)
                 if submission:
-                    submission.status = JobStatus.COMPLETED
+                    submission.status = job.status
+                    submission.passed_tests = job.passed_tests
+                    submission.total_tests = job.total_tests
+                    submission.score = job.score
+                    submission.compile_output = job.compile_output
                     submission.execution_time_ms = job.execution_time_ms
                     submission.memory_kb = job.memory_kb
                     submission.stdout = job.stdout
@@ -104,8 +139,8 @@ def process_jobs():
                     job.error_message = "An error occurred during execution"
                     job.completed_at = datetime.now(timezone.utc)
                     db.commit()
-                # Also update submission if exists
-                submission = db.get(Submission, job_id)
+                # Also update submission if exists (linked via submissions.job_id)
+                submission = db.query(Submission).filter(Submission.job_id == job_id).one_or_none()
                 if submission:
                     submission.status = JobStatus.FAILED
                     submission.error_message = "An error occurred during execution"

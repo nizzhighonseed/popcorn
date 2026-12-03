@@ -307,6 +307,7 @@ class SubmitInput(StrictAPIModel):
     language: Language
     source_code: str = Field(min_length=1, max_length=200_000)
     problem_slug: str = Field(min_length=1, max_length=120)
+    custom_input: str | None = Field(default=None, max_length=20_000)
 
 
 class ExplainInput(StrictAPIModel):

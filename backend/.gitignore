@@ -1,4 +1,4 @@
-# Python bytecode
+﻿# Python bytecode
 __pycache__/
 *.pyc
 *.pyo
@@ -31,3 +31,20 @@ backend/*_test.py
 
 # Environment files (local only)
 .env
+
+# Python bytecode / caches
+__pycache__/
+*.pyc
+*.pyo
+*.pyd
+
+# Local generated temp data
+.tmp/
+.tmp_pgdata/
+
+# Next.js dev logs
+.next-dev.log
+*.log
+
+# build output
+.next/

@@ -1,0 +1,20 @@
+# build output / generated
+.next
+.next-dev.log
+node_modules
+out
+build
+.tmp
+.tmp_pgdata
+backend
+.opencode
+
+# logs
+*.log
+
+# generated types / caches
+*.tsbuildinfo
+
+# Python
+__pycache__
+*.pyc
