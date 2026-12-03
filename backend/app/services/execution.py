@@ -39,6 +39,11 @@ def execute_code(
     problem_slug: str | None = None,
     custom_input: str | None = None,
 ) -> dict:
+    """Validate execution request and return job creation info.
+    
+    API request handlers must not invoke Docker directly.
+    The actual job creation and enqueueing is handled by the jobs API routes.
+    """
     source_code = (source_code or "").replace("\u0000", "")
     if not source_code.strip():
         raise ApiError("Write some code before running it", 400)
@@ -69,9 +74,9 @@ def execute_code(
         if not problem.is_published:
             raise ApiError("This problem is not available", 403)
 
-    # Return job creation info - the API routes will create the job
+    # Return job creation info - the API routes will create the job and enqueue it
     return {
-        "job_id": None,  # Will be set by the API route
+        "job_id": None,  # Will be set by the API route / jobs service
         "status": JobStatus.QUEUED,
         "detail": "Submit job for execution. Use /api/jobs/{job_id} to poll status.",
     }

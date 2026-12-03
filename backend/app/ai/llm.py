@@ -223,7 +223,7 @@ def llm_explain_issue(params: dict[str, str | None]) -> str | None:
                 "role": "user",
                 "content": (
                     f"Language: {params.get('language')}\n"
-                    f"Verdict: {params.get('verdict')}\n"
+                    f"JobStatus: {params.get('verdict')}\n"
                     f"Issue: {params.get('issue_title')}\n"
                     f"What happened: {params.get('explanation')}\n"
                     f"How to fix: {params.get('how_to_fix')}\n"

@@ -4,6 +4,7 @@ import time
 import uuid
 from dataclasses import asdict, dataclass
 from typing import Any
+from datetime import datetime, timezone
 
 import redis
 
@@ -57,9 +58,11 @@ def process_jobs():
                     continue
 
                 job.status = JobStatus.RUNNING
+                # Use timezone-aware UTC datetime
+                job.running_at = datetime.now(timezone.utc)
                 db.commit()
 
-                # Execute the job using Docker worker
+                # Execute the job using Docker worker (this is the only path)
                 result = docker_execute_job(job_dict)
 
                 # Update job with results
@@ -76,12 +79,13 @@ def process_jobs():
                 job.execution_time_ms = result.get("executionTimeMs", 0)
                 job.memory_kb = result.get("memoryKb", 0)
                 job.error_message = result.get("errorMessage")
-                job.completed_at = time.time()
+                # Use timezone-aware UTC datetime
+                job.completed_at = datetime.now(timezone.utc)
 
                 # Also update submission status if linked
                 submission = db.get(Submission, job_id)
                 if submission:
-                    submission.status = JobStatus(submission.status.value) if hasattr(JobStatus, submission.status.value) else JobStatus.COMPLETED
+                    submission.status = JobStatus.COMPLETED
                     submission.execution_time_ms = job.execution_time_ms
                     submission.memory_kb = job.memory_kb
                     submission.stdout = job.stdout
@@ -90,22 +94,21 @@ def process_jobs():
 
                 db.commit()
 
-                logger.info(
-                    f"[worker] Job {job_id} completed: verdict={job.verdict}"
-                )
+                logger.info(f"[worker] Job {job_id} completed: verdict={job.verdict}")
             except Exception as e:
                 logger.error(f"[worker] Job {job_id} failed: {e}")
                 job = db.get(JobRecord, job_id)
                 if job:
+                    # Use safe terminal status on failure
                     job.status = JobStatus.FAILED
-                    job.error_message = str(e)
-                    job.completed_at = time.time()
+                    job.error_message = "An error occurred during execution"
+                    job.completed_at = datetime.now(timezone.utc)
                     db.commit()
                 # Also update submission if exists
                 submission = db.get(Submission, job_id)
                 if submission:
                     submission.status = JobStatus.FAILED
-                    submission.error_message = str(e)
+                    submission.error_message = "An error occurred during execution"
                     db.commit()
             finally:
                 db.close()
@@ -113,9 +116,3 @@ def process_jobs():
         except Exception as e:
             logger.error(f"[worker] Unexpected error: {e}")
             time.sleep(1)  # Prevent tight loop on catastrophic failure
-
-
-if __name__ == "__main__":
-    print("[worker] Starting execution worker...")
-    create_tables()
-    process_jobs()

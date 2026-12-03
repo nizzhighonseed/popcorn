@@ -7,7 +7,7 @@ from sqlalchemy.orm import Session, joinedload, selectinload
 from app.db import get_db
 from app.deps import CurrentUser
 from app.errors import forbidden, not_found
-from app.models import Language, Problem, Role, Submission, Verdict
+from app.models import Language, Problem, Role, Submission, JobStatus
 from app.schemas import AnalysisModel, SubmissionListItem, SubmissionPublic, OkResponse
 
 router = APIRouter(prefix="/submissions", tags=["submissions"])
@@ -18,7 +18,7 @@ def list_submissions(
     user: CurrentUser,
     db: Annotated[Session, Depends(get_db)],
     problem: str | None = Query(default=None, max_length=120),
-    status: Verdict | None = None,
+    status: JobStatus | None = None,
     language: Language | None = None,
     take: int = Query(default=50, ge=1, le=100),
 ) -> list[Submission]:

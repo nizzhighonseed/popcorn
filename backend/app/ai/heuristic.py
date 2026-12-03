@@ -485,7 +485,7 @@ def heuristic_analyze(data: AnalyzeInput) -> dict[str, Any]:
             },
         )
 
-    # ---- Verdict-driven guidance ---------------------------------------------
+    # ---- JobStatus-driven guidance ---------------------------------------------
     failed_tests = data.failed_test_count or 0
     if data.verdict == "COMPILATION_ERROR":
         add_draft(

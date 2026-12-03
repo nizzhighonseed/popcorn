@@ -28,7 +28,7 @@ from app.models import (
     Topic,
     TopicCategory,
     User,
-    Verdict,
+    JobStatus,
 )
 from app.security import hash_password
 
@@ -689,7 +689,7 @@ def main() -> None:
                         kind=SubmissionKind.SUBMIT,
                         language=Language(language),
                         source_code=code,
-                        status=Verdict(status),
+                        status=JobStatus(status),
                         passed_tests=passed,
                         total_tests=total,
                         score=score,

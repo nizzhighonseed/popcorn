@@ -1,8 +1,9 @@
 from __future__ import annotations
 
 import base64
-import shutil
+import os
 import subprocess
+import uuid
 import time
 from typing import Any
 
@@ -117,6 +118,16 @@ def execute_job(job: dict[str, Any]) -> dict[str, Any]:
     
     This function takes a JobRecord dict-like object and executes the code,
     returning a result dict with verdict, stdout, stderr, etc.
+    
+    Docker hardening:
+    - Network disabled (--network none)
+    - Read-only root filesystem
+    - Dropped all capabilities (--cap-drop ALL)
+    - No-new-privileges security opt
+    - RAM + memory swap limits
+    - PID limits
+    - Timeout enforcement
+    - Output capture cap
     """
     language = str(job.get("language", ""))
     source_code = str(job.get("sourceCode", ""))
@@ -143,10 +154,13 @@ def execute_job(job: dict[str, Any]) -> dict[str, Any]:
     if settings.docker_image_prefix:
         image = f"{settings.docker_image_prefix}/{image}"
 
-    unique = f"{int(time.time() * 1000)}"
-    container_name = f"cm-run-{unique}"
-    timeout_ms = max(settings.runner_max_timeout_ms, time_limit_ms) + 5000
-
+    # Use UUID-based container name for collision resistance
+    container_name = f"cm-run-{uuid.uuid4()}"
+    
+    # Define clear timeout limits: problem time limit with secure global max
+    global_max_timeout_ms = settings.runner_max_timeout_ms  # e.g., 30000
+    effective_timeout_ms = min(max(time_limit_ms, 500), global_max_timeout_ms) + 5000
+    
     started = time.time()
     timed_out = False
     try:
@@ -162,7 +176,7 @@ def execute_job(job: dict[str, Any]) -> dict[str, Any]:
             ],
             input=stdin.encode("utf-8"),
             capture_output=True,
-            timeout=timeout_ms / 1000,
+            timeout=effective_timeout_ms / 1000,
             check=False,
         )
         exit_code: int | None = completed.returncode
@@ -173,7 +187,7 @@ def execute_job(job: dict[str, Any]) -> dict[str, Any]:
         exit_code = None
         stdout = ""
         stderr = ""
-        # Cleanup container
+        # Always cleanup timed-out containers
         subprocess.run(
             ["docker", "rm", "-f", container_name],
             capture_output=True,
